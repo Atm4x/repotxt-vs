@@ -460,6 +460,7 @@ namespace repotxt.Core
             ToggleExcludeCore(fullPath);
 
             SaveState();
+            SolutionChanged?.Invoke(this, EventArgs.Empty);
         }
 
         private void ToggleExcludeCore(string fullPath)
@@ -526,124 +527,6 @@ namespace repotxt.Core
                 return a;
             }
 
-            var includesSnap = new HashSet<string>(
-                _manualIncludes.Where(p => IsDescendantOf(p, baseRoot)),
-                StringComparer.OrdinalIgnoreCase);
-
-            var excludesSnap = new HashSet<string>(
-                _manualExcludes.Where(p => IsDescendantOf(p, baseRoot)),
-                StringComparer.OrdinalIgnoreCase);
-
-            bool IsPathEffectivelyExcludedLocal(string fullPath)
-            {
-                var p = Norm(fullPath);
-                if (includesSnap.Contains(p)) return false;
-
-                var cur = p;
-                while (!string.IsNullOrEmpty(cur))
-                {
-                    if (excludesSnap.Contains(cur)) return true;
-                    var parent = Path.GetDirectoryName(cur);
-                    if (string.IsNullOrEmpty(parent) || parent == cur) break;
-                    cur = parent;
-                }
-
-                if (IsAutoExcludedPath(p)) return true;
-
-                return false;
-            }
-
-            bool FolderContainsManualIncludesLocal(string folderPath)
-            {
-                var f = Norm(folderPath) + Path.DirectorySeparatorChar;
-                foreach (var inc in includesSnap)
-                {
-                    if ((inc + Path.DirectorySeparatorChar).StartsWith(f, StringComparison.OrdinalIgnoreCase))
-                        return true;
-                }
-                return false;
-            }
-
-            bool IsFolderVisuallyExcludedLocal(string folderPath)
-            {
-                if (ShouldHideDirectory(folderPath)) return true;
-                if (!IsPathEffectivelyExcludedLocal(folderPath)) return false;
-                return !FolderContainsManualIncludesLocal(folderPath);
-            }
-
-            IEnumerable<string> EnumerateVisibleFilesLocal(string root)
-            {
-                var stack = new Stack<string>();
-                stack.Push(root);
-
-                while (stack.Count > 0)
-                {
-                    var dir = stack.Pop();
-
-                    if (ShouldHideDirectory(dir)) continue;
-                    if (IsFolderVisuallyExcludedLocal(dir)) continue;
-
-                    IEnumerable<string> files = Enumerable.Empty<string>();
-                    try { files = Directory.EnumerateFiles(dir); } catch { }
-
-                    foreach (var f in files)
-                    {
-                        if (ShouldHideFile(f)) continue;
-                        if (IsPathEffectivelyExcludedLocal(f)) continue;
-                        yield return f;
-                    }
-
-                    IEnumerable<string> subdirs = Enumerable.Empty<string>();
-                    try { subdirs = Directory.EnumerateDirectories(dir); } catch { }
-
-                    foreach (var sd in subdirs) stack.Push(sd);
-                }
-            }
-
-            void BuildFlatStructureLocal(string root, List<string> result)
-            {
-                void Walk(string dir)
-                {
-                    if (ShouldHideDirectory(dir)) return;
-
-                    var entries = new List<(string path, bool isDir)>();
-                    try { entries.AddRange(Directory.EnumerateDirectories(dir).Select(d => (d, true))); } catch { }
-                    try { entries.AddRange(Directory.EnumerateFiles(dir).Select(f => (f, false))); } catch { }
-
-                    entries.Sort((a, b) =>
-                    {
-                        var byType = (a.isDir ? 0 : 1).CompareTo(b.isDir ? 0 : 1);
-                        return byType != 0 ? byType : StringComparer.OrdinalIgnoreCase.Compare(
-                            Path.GetFileName(a.path), Path.GetFileName(b.path));
-                    });
-
-                    foreach (var (path, isDir) in entries)
-                    {
-                        if (isDir)
-                        {
-                            if (!IsFolderVisuallyExcludedLocal(path))
-                            {
-                                var rel = ToPosix(RelToBase(path)) + "/";
-                                result.Add(rel);
-                                Walk(path);
-                            }
-                            else if (FolderContainsManualIncludesLocal(path))
-                            {
-                                Walk(path);
-                            }
-                        }
-                        else
-                        {
-                            if (ShouldHideFile(path)) continue;
-                            if (IsPathEffectivelyExcludedLocal(path)) continue;
-                            var rel = ToPosix(RelToBase(path));
-                            result.Add(rel);
-                        }
-                    }
-                }
-                Walk(root);
-            }
-
             var sb = new StringBuilder();
             var name = _solutionName ?? new DirectoryInfo(_solutionRoot).Name;
 
@@ -659,13 +542,13 @@ namespace repotxt.Core
             }
 
             var flat = new List<string>();
-            BuildFlatStructureLocal(baseRoot, flat);
+            BuildFlatStructure(baseRoot, flat); // Эта функция уже использует правильную логику
 
             sb.AppendLine($"Folder Structure: {headerName}");
             foreach (var line in flat) sb.AppendLine(line);
             sb.AppendLine();
 
-            var files = EnumerateVisibleFilesLocal(baseRoot).ToList();
+            var files = EnumerateVisibleFiles(baseRoot).ToList(); // И эта тоже
             foreach (var file in files)
             {
                 var rel = ToPosix(RelToBase(file));
@@ -753,23 +636,30 @@ namespace repotxt.Core
         public bool IsPathEffectivelyExcluded(string fullPath)
         {
             var p = Norm(fullPath);
-            if (_manualIncludes.Contains(p)) return false;
 
-            var cur = p;
+            if (_manualIncludes.Contains(p)) return false;
+            if (_manualExcludes.Contains(p)) return true;
+
+            string? cur = Path.GetDirectoryName(p);
             while (!string.IsNullOrEmpty(cur))
             {
+                if (_manualIncludes.Contains(cur)) return false;
                 if (_manualExcludes.Contains(cur)) return true;
+
                 var parent = Path.GetDirectoryName(cur);
                 if (string.IsNullOrEmpty(parent) || parent == cur) break;
                 cur = parent;
             }
 
-            if (IsAutoExcludedPath(p)) return true;
+            if (IsAutoExcludedPath(p))
+            {
+                return true;
+            }
 
             return false;
         }
 
-        private bool IsFolderVisuallyExcluded(string folderPath)
+        public bool IsFolderVisuallyExcluded(string folderPath)
         {
             if (ShouldHideDirectory(folderPath)) return true;
             if (!IsPathEffectivelyExcluded(folderPath)) return false;
@@ -816,7 +706,16 @@ namespace repotxt.Core
             }
         }
 
-        private void BuildFlatStructure(string root, List<string> result)
+        private string RelTo(string baseRoot, string abs)
+        {
+            var r = Norm(baseRoot) + Path.DirectorySeparatorChar;
+            var a = Norm(abs);
+            return a.StartsWith(r, StringComparison.OrdinalIgnoreCase)
+                ? a.Substring(r.Length)
+                : a;
+        }
+
+        private void BuildFlatStructure(string baseRoot, List<string> result)
         {
             void Walk(string dir)
             {
@@ -839,8 +738,7 @@ namespace repotxt.Core
                     {
                         if (!IsFolderVisuallyExcluded(path))
                         {
-                            var rel = ToPosix(Rel(path)) + "/";
-                            result.Add(rel);
+                            result.Add(ToPosix(RelTo(baseRoot, path)) + "/");
                             Walk(path);
                         }
                         else if (FolderContainsManualIncludes(path))
@@ -852,12 +750,12 @@ namespace repotxt.Core
                     {
                         if (ShouldHideFile(path)) continue;
                         if (IsPathEffectivelyExcluded(path)) continue;
-                        var rel = ToPosix(Rel(path));
-                        result.Add(rel);
+                        result.Add(ToPosix(RelTo(baseRoot, path)));
                     }
                 }
             }
-            Walk(root);
+
+            Walk(baseRoot);
         }
 
         private string ReadFileContent(string filePath)

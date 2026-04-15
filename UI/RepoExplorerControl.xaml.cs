@@ -235,19 +235,28 @@ namespace repotxt.UI
 
         private void HideAll_Click(object sender, RoutedEventArgs e)
         {
-            if (Core?.SolutionRoot == null)
+            if (Core == null || !RootNodes.Any())
                 return;
 
-            var root = _currentRoot;
-            if (string.IsNullOrEmpty(root) || !Directory.Exists(root))
-                return;
+            bool anyVisible = RootNodes.Any(node => node.IsIncluded);
 
-            Core.ToggleExclude(root);
+            List<string> pathsToToggle;
 
-            foreach (var node in RootNodes)
-                node.RefreshRecursive();
+            if (anyVisible)
+            {
+                pathsToToggle = RootNodes.Where(n => n.IsIncluded)
+                                         .Select(n => n.FullPath)
+                                         .ToList();
+            }
+            else
+            {
+                pathsToToggle = RootNodes.Select(n => n.FullPath).ToList();
+            }
 
-            UpdateCurrentFolderUI();
+            if (pathsToToggle.Any())
+            {
+                Core.ToggleExcludeMultiple(pathsToToggle);
+            }
         }
 
         private static string? NormalizeDirSafe(string? path)

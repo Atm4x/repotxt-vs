@@ -1,4 +1,8 @@
 ﻿// UI/NodeVM.cs
+using Microsoft.VisualStudio.Imaging;
+using Microsoft.VisualStudio.Imaging.Interop;
+using Microsoft.VisualStudio.Shell;
+using Microsoft.VisualStudio.Shell.Interop;
 using repotxt.Core;
 using System;
 using System.Collections.Generic;
@@ -22,6 +26,9 @@ namespace repotxt.UI
         public bool IsDirectory { get; }
         public int Level { get; }
         public Thickness IndentMargin { get; }
+
+        // Свойство для цветной иконки файла/папки
+        public ImageMoniker IconMoniker { get; }
 
         public ObservableCollection<NodeVM> Children { get; } = new();
 
@@ -64,6 +71,8 @@ namespace repotxt.UI
 
         private NodeVM(string name, string fullPath, bool isDir, RepoAnalyzerCore core, int level)
         {
+            ThreadHelper.ThrowIfNotOnUIThread(); // Конструктор всегда вызывается из UI-потока
+
             Name = name;
             FullPath = fullPath;
             IsDirectory = isDir;
@@ -73,6 +82,17 @@ namespace repotxt.UI
 
             _isIncluded = !_core.IsPathEffectivelyExcluded(fullPath);
             _hasAnyChildren = false;
+
+            // Получаем иконку
+            if (IsDirectory)
+            {
+                IconMoniker = KnownMonikers.FolderClosed;
+            }
+            else
+            {
+                var imageService = Package.GetGlobalService(typeof(SVsImageService)) as IVsImageService2;
+                IconMoniker = imageService?.GetImageMonikerForFile(fullPath) ?? KnownMonikers.Document;
+            }
         }
 
         public static NodeVM Empty(string text) => new NodeVM(text, "", false, RepotxtServices.Core!, 0) { _isIncluded = true };
@@ -118,8 +138,16 @@ namespace repotxt.UI
 
         public void RefreshRecursive()
         {
-            _isIncluded = !_core.IsPathEffectivelyExcluded(FullPath);
+            if (IsDirectory)
+            {
+                _isIncluded = !_core.IsFolderVisuallyExcluded(FullPath);
+            }
+            else
+            {
+                _isIncluded = !_core.IsPathEffectivelyExcluded(FullPath);
+            }
             OnPropertyChanged(nameof(IsIncluded));
+
             foreach (var c in Children)
                 c.RefreshRecursive();
         }

@@ -4,7 +4,7 @@
                  xmlns:d="http://schemas.microsoft.com/developer/vsx-schema-design/2011">
   <Metadata>
     <Identity Id="repotxt.0f61883f-cd9f-4584-bdbe-f4fd95af8798"
-              Version="1.1"
+              Version="1.2"
               Language="en-US"
               Publisher="artem dikarev" />
     <DisplayName>repotxt – Repository Analyzer</DisplayName>
